@@ -243,7 +243,7 @@
 提示詞：${clue}`;
 
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 15000);
+            const timeoutId = setTimeout(() => controller.abort(), 30000);
 
             try {
                 const response = await fetch(apiUrl, {
@@ -256,7 +256,10 @@
                             parts: [{ text: promptText }]
                         }],
                         generationConfig: {
-                            temperature: 0.2
+                            temperature: 0.2,
+                            thinkingConfig: {
+                                thinkingBudget: 0
+                            }
                         }
                     }),
                     signal: controller.signal
@@ -279,7 +282,7 @@
             } catch (err) {
                 clearTimeout(timeoutId);
                 if (err.name === 'AbortError') {
-                    throw new Error("連線超過 15 秒逾時，請檢查網路或金鑰狀態");
+                    throw new Error("連線超過 30 秒逾時，請檢查網路或金鑰狀態");
                 }
                 throw err;
             }
