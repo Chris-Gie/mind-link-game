@@ -228,7 +228,7 @@
         });
 
         async function evaluateClueScoreOnly(secret, clue) {
-            const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
 
             const promptText = `你是一個繁體中文猜謎遊戲的語意關聯度計算引擎。
 請評估「謎底」與「提示詞」在語意、聯想、特徵、類別上的關聯程度，並給出 0 到 100 的整數分數。
@@ -243,24 +243,20 @@
 提示詞：${clue}`;
 
             const controller = new AbortController();
-            const timeoutId = setTimeout(() => controller.abort(), 20000);
+            const timeoutId = setTimeout(() => controller.abort(), 15000);
 
             try {
                 const response = await fetch(apiUrl, {
                     method: 'POST',
                     headers: {
-                        'Content-Type': 'application/json',
-                        'X-goog-api-key': apiKey
+                        'Content-Type': 'application/json'
                     },
                     body: JSON.stringify({
                         contents: [{
                             parts: [{ text: promptText }]
                         }],
                         generationConfig: {
-                            temperature: 0.2,
-                            thinkingConfig: {
-                                thinkingBudget: 0
-                            }
+                            temperature: 0.2
                         }
                     }),
                     signal: controller.signal
@@ -283,7 +279,7 @@
             } catch (err) {
                 clearTimeout(timeoutId);
                 if (err.name === 'AbortError') {
-                    throw new Error("連線超過 20 秒逾時，請檢查網路或金鑰狀態");
+                    throw new Error("連線超過 15 秒逾時，請檢查網路或金鑰狀態");
                 }
                 throw err;
             }
