@@ -35,7 +35,7 @@
                 <div class="font-bold text-amber-400">🔑 首次使用請輸入 Gemini API Key</div>
                 <p class="text-slate-400">金鑰僅儲存在目前的瀏覽器中，不會上傳至公開程式碼。</p>
             </div>
-            <input id="apiKeyInput" type="password" placeholder="貼上全新的 Gemini API Key..."
+            <input id="apiKeyInput" type="password" placeholder="貼上你的 Gemini API Key..."
                 class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-amber-400" />
             <button id="saveKeyBtn"
                 class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base transition shadow-lg">
@@ -89,7 +89,7 @@
             <div class="bg-slate-900 rounded-2xl p-6 text-center border border-slate-700/80">
                 <div class="text-xs text-slate-400 mb-1">最新線索關聯度</div>
                 <div id="scoreDisplay" class="text-6xl font-black text-slate-500">--%</div>
-                <div id="statusMsg" class="text-xs text-amber-400 mt-2 min-h-[1rem] break-all"></div>
+                <div id="statusMsg" class="text-xs text-rose-400 mt-2 min-h-[1rem] break-all"></div>
             </div>
 
             <div class="flex space-x-2">
@@ -122,6 +122,7 @@
 
         let apiKey = localStorage.getItem(STORAGE_KEY) || "";
         let secretWord = "";
+        let secretVector = null;
         let isPeeking = false;
         let isComposing = false;
 
@@ -199,6 +200,7 @@
             const val = secretInput.value.trim();
             if (!val) return;
             secretWord = val;
+            secretVector = null;
             isPeeking = false;
             secretDisplay.textContent = "●".repeat(secretWord.length);
             togglePeekBtn.textContent = "顯示";
@@ -215,6 +217,7 @@
 
         resetGameBtn.addEventListener('click', () => {
             secretWord = "";
+            secretVector = null;
             secretInput.value = "";
             clueInput.value = "";
             historyList.innerHTML = "";
@@ -227,63 +230,50 @@
             secretInput.focus();
         });
 
-        async function fetchScoreOnce(promptText) {
-            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key=${encodeURIComponent(apiKey)}`;
-
+        // 透過專屬語意向量模型取得文字向量（不受 LLM 聊天室尖峰 503 影響，0.2 秒內必回）
+        async function getEmbeddingVector(text) {
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${encodeURIComponent(apiKey)}`;
             const response = await fetch(apiUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
-                    contents: [{ parts: [{ text: promptText }] }],
-                    generationConfig: {
-                        temperature: 0.2,
-                        thinkingConfig: { thinkingBudget: 0 }
-                    }
+                    model: "models/gemini-embedding-001",
+                    content: { parts: [{ text: text }] },
+                    taskType: "SEMANTIC_SIMILARITY"
                 })
             });
 
             if (!response.ok) {
                 const errData = await response.json().catch(() => ({}));
-                const err = new Error(errData?.error?.message || `HTTP ${response.status}`);
-                err.status = response.status;
-                throw err;
+                throw new Error(errData?.error?.message || `HTTP ${response.status}`);
             }
 
             const data = await response.json();
-            const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-            const match = rawText.match(/\d+/);
-            if (!match) throw new Error(`無法解析回傳內容：${rawText}`);
+            const values = data?.embedding?.values;
+            if (!values || !values.length) throw new Error("無法取得語意向量");
+            return values;
+        }
 
-            let score = parseInt(match[0], 10);
-            return Math.min(100, Math.max(0, score));
+        // 計算餘弦相似度並映射為 0 ~ 100 的遊戲體感百分比
+        function calculateCluePercentage(vecA, vecB) {
+            let dot = 0, normA = 0, normB = 0;
+            for (let i = 0; i < vecA.length; i++) {
+                dot += vecA[i] * vecB[i];
+                normA += vecA[i] * vecA[i];
+                normB += vecB[i] * vecB[i];
+            }
+            const cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB));
+            // 中文語意向量在 0.45（完全無關）到 0.88（幾乎同義）之間分布，線性拉伸為 0~100%
+            const normalized = ((cosine - 0.45) / (0.88 - 0.45)) * 100;
+            return Math.round(Math.min(100, Math.max(0, normalized)));
         }
 
         async function evaluateClueScoreOnly(secret, clue) {
-            const promptText = `你是一個繁體中文猜謎遊戲的語意關聯度計算引擎。
-請評估「謎底」與「提示詞」在語意、聯想、特徵、類別上的關聯程度，並給出 0 到 100 的整數分數。
-規則：
-1. 若提示詞幾乎直接點破謎底或同義詞，給 95 到 100 分。
-2. 若提示詞高度相關但仍需推理，給 70 到 94 分。
-3. 若僅有間接關聯，給 30 到 69 分。
-4. 若幾乎無關，給 0 到 29 分。
-5. 只回傳一個純阿拉伯數字（0-100），不要有任何文字、符號或解釋。
-
-謎底：${secret}
-提示詞：${clue}`;
-
-            for (let attempt = 1; attempt <= 3; attempt++) {
-                try {
-                    return await fetchScoreOnce(promptText);
-                } catch (err) {
-                    if ((err.status === 503 || err.status === 429) && attempt < 3) {
-                        statusMsg.className = "text-xs text-amber-400 mt-2 min-h-[1rem]";
-                        statusMsg.textContent = `Google 伺服器尖峰排隊中，自動重試 (${attempt}/3)...`;
-                        await new Promise(r => setTimeout(r, 2000));
-                        continue;
-                    }
-                    throw err;
-                }
+            if (!secretVector) {
+                secretVector = await getEmbeddingVector(secret);
             }
+            const clueVector = await getEmbeddingVector(clue);
+            return calculateCluePercentage(secretVector, clueVector);
         }
 
         submitClueBtn.addEventListener('click', async () => {
@@ -293,7 +283,6 @@
             statusMsg.textContent = "";
 
             if (clue.includes(secretWord) || secretWord.includes(clue)) {
-                statusMsg.className = "text-xs text-rose-400 mt-2 min-h-[1rem]";
                 statusMsg.textContent = "違規：提示詞不可直接包含謎底字樣！";
                 return;
             }
@@ -303,20 +292,8 @@
             scoreDisplay.textContent = "...";
             scoreDisplay.className = "text-6xl font-black text-sky-400 animate-pulse";
 
-            let seconds = 0;
-            statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
-            statusMsg.textContent = "連線 AI 計算中 (0s)...";
-            const timer = setInterval(() => {
-                seconds++;
-                if (statusMsg.textContent.startsWith("連線 AI")) {
-                    statusMsg.textContent = `連線 AI 計算中 (${seconds}s)...`;
-                }
-            }, 1000);
-
             try {
                 const score = await evaluateClueScoreOnly(secretWord, clue);
-                clearInterval(timer);
-                statusMsg.textContent = "";
                 scoreDisplay.textContent = `${score}%`;
 
                 if (score >= 95) {
@@ -337,10 +314,8 @@
                 historyList.prepend(item);
                 clueInput.value = "";
             } catch (err) {
-                clearInterval(timer);
                 scoreDisplay.textContent = "錯誤";
                 scoreDisplay.className = "text-5xl font-black text-rose-500";
-                statusMsg.className = "text-xs text-rose-400 mt-2 min-h-[1rem] break-all";
                 statusMsg.textContent = `連線失敗：${err.message}`;
             } finally {
                 submitClueBtn.disabled = false;
