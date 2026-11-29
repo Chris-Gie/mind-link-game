@@ -89,7 +89,7 @@
             <div class="bg-slate-900 rounded-2xl p-6 text-center border border-slate-700/80">
                 <div class="text-xs text-slate-400 mb-1">最新線索關聯度</div>
                 <div id="scoreDisplay" class="text-6xl font-black text-slate-500">--%</div>
-                <div id="statusMsg" class="text-xs text-rose-400 mt-2 min-h-[1rem] break-all"></div>
+                <div id="statusMsg" class="text-xs text-slate-400 mt-2 min-h-[1rem] break-all"></div>
             </div>
 
             <div class="flex space-x-2">
@@ -122,9 +122,9 @@
 
         let apiKey = localStorage.getItem(STORAGE_KEY) || "";
         let secretWord = "";
-        let secretVector = null;
         let isPeeking = false;
         let isComposing = false;
+        let cachedAvailableModels = null;
 
         const apiKeySection = document.getElementById('apiKeySection');
         const apiKeyInput = document.getElementById('apiKeyInput');
@@ -155,6 +155,7 @@
             const val = apiKeyInput.value.trim();
             if (!val) return;
             apiKey = val;
+            cachedAvailableModels = null;
             localStorage.setItem(STORAGE_KEY, apiKey);
             apiKeySection.classList.add('hidden');
             setupSection.classList.remove('hidden');
@@ -177,6 +178,7 @@
         changeKeyBtn.addEventListener('click', () => {
             localStorage.removeItem(STORAGE_KEY);
             apiKey = "";
+            cachedAvailableModels = null;
             apiKeyInput.value = "";
             setupSection.classList.add('hidden');
             apiKeySection.classList.remove('hidden');
@@ -200,7 +202,6 @@
             const val = secretInput.value.trim();
             if (!val) return;
             secretWord = val;
-            secretVector = null;
             isPeeking = false;
             secretDisplay.textContent = "●".repeat(secretWord.length);
             togglePeekBtn.textContent = "顯示";
@@ -217,7 +218,6 @@
 
         resetGameBtn.addEventListener('click', () => {
             secretWord = "";
-            secretVector = null;
             secretInput.value = "";
             clueInput.value = "";
             historyList.innerHTML = "";
@@ -230,50 +230,119 @@
             secretInput.focus();
         });
 
-        async function getEmbeddingVector(text) {
-            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-embedding-001:embedContent?key=${encodeURIComponent(apiKey)}`;
+        // 自動取得目前這把 API Key 支援的所有文字生成模型，優先挑選獨立不塞車通道
+        async function getCandidateLLMModels() {
+            if (cachedAvailableModels && cachedAvailableModels.length > 0) {
+                return cachedAvailableModels;
+            }
+            try {
+                const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+                const res = await fetch(listUrl);
+                if (res.ok) {
+                    const data = await res.json();
+                    const models = (data.models || [])
+                        .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+                        .map(m => m.name.replace("models/", ""))
+                        .filter(name => !name.includes("embedding") && !name.includes("imagen") && !name.includes("veo") && !name.includes("tts") && !name.includes("robotics"));
+
+                    // 排序優先順序：gemma-3-27b（獨立大腦不跟 flash 搶 503）> flash 系列 > pro 系列
+                    const priority = [
+                        "gemma-3-27b-it",
+                        "gemma-3-12b-it",
+                        "gemini-3.8-flash",
+                        "gemini-3.8-pro"
+                    ];
+                    const sorted = [
+                        ...priority.filter(p => models.includes(p)),
+                        ...models.filter(m => !priority.includes(m))
+                    ];
+                    if (sorted.length > 0) {
+                        cachedAvailableModels = sorted;
+                        return sorted;
+                    }
+                }
+            } catch (e) {
+                console.warn("ListModels fallback:", e);
+            }
+            return ["gemma-3-27b-it", "gemini-3.8-flash"];
+        }
+
+        async function callLLMOnce(modelName, promptText) {
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const isGemma = modelName.startsWith("gemma");
+
+            const bodyPayload = {
+                contents: [{ parts: [{ text: promptText }] }],
+                generationConfig: {
+                    temperature: 0.2
+                }
+            };
+
+            // Gemini 系列關閉深度思考以確保秒回（Gemma 無需此參數）
+            if (!isGemma) {
+                bodyPayload.generationConfig.thinkingConfig = { thinkingBudget: 0 };
+            }
+
             const response = await fetch(apiUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({
-                    model: "models/gemini-embedding-001",
-                    content: { parts: [{ text: text }] },
-                    taskType: "SEMANTIC_SIMILARITY"
-                })
+                body: JSON.stringify(bodyPayload)
             });
 
             if (!response.ok) {
                 const errData = await response.json().catch(() => ({}));
-                throw new Error(errData?.error?.message || `HTTP ${response.status}`);
+                const err = new Error(errData?.error?.message || `HTTP ${response.status}`);
+                err.status = response.status;
+                throw err;
             }
 
             const data = await response.json();
-            const values = data?.embedding?.values;
-            if (!values || !values.length) throw new Error("無法取得語意向量");
-            return values;
-        }
+            const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+            const match = rawText.match(/\d+/);
+            if (!match) throw new Error(`無法解析回傳內容：${rawText}`);
 
-        function calculateCluePercentage(vecA, vecB) {
-            let dot = 0, normA = 0, normB = 0;
-            for (let i = 0; i < vecA.length; i++) {
-                dot += vecA[i] * vecB[i];
-                normA += vecA[i] * vecA[i];
-                normB += vecB[i] * vecB[i];
-            }
-            const cosine = dot / (Math.sqrt(normA) * Math.sqrt(normB));
-            const minSim = 0.81;
-            const maxSim = 0.96;
-            const linear = Math.min(1, Math.max(0, (cosine - minSim) / (maxSim - minSim)));
-            const curved = Math.pow(linear, 1.6) * 100;
-            return Math.round(curved);
+            let score = parseInt(match[0], 10);
+            return Math.min(100, Math.max(0, score));
         }
 
         async function evaluateClueScoreOnly(secret, clue) {
-            if (!secretVector) {
-                secretVector = await getEmbeddingVector(secret);
+            const promptText = `你是一個繁體中文猜謎遊戲的語意關聯度評分裁判。
+請站在人類直覺、生活常識、文化聯想的角度，評估「謎底」與「提示詞」的關聯程度，給出 0 到 100 的整數分數。
+
+評分標準範例（謎底假設為「珍珠奶茶」）：
+- 幾乎直接點破、同義詞或核心靈魂搭配（例如「波霸」、「黑糖珍珠」、「手搖飲招牌」）：給 90 ~ 99 分。
+- 高度相關、一聽就很有方向（例如「珍珠」、「台灣飲料」、「吸管」）：給 75 ~ 89 分。
+- 同類別或有間接關聯（例如「飲料」、「喝的」、「甜的」）：給 45 ~ 74 分。
+- 勉強扯上邊（例如「約會」、「逛街」）：給 15 ~ 44 分。
+- 完全無關（例如「電視」、「天空」、「螺絲起子」）：給 0 ~ 14 分。
+
+規則：只回傳一個純阿拉伯數字（0-100），絕對不要有任何文字、符號或解釋。
+
+謎底：${secret}
+提示詞：${clue}`;
+
+            const models = await getCandidateLLMModels();
+            let lastError = null;
+
+            for (let i = 0; i < Math.min(models.length, 5); i++) {
+                const currentModel = models[i];
+                try {
+                    statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
+                    statusMsg.textContent = `AI 思考評分中 (${currentModel})...`;
+                    const score = await callLLMOnce(currentModel, promptText);
+                    // 若該模型成功，將它移到最前面加速下一題
+                    cachedAvailableModels = [currentModel, ...models.filter(m => m !== currentModel)];
+                    return score;
+                } catch (err) {
+                    lastError = err;
+                    // 遇到 503 塞車、429 限流或 404 不支援時，自動切換下一個 LLM 模型
+                    if (err.status === 503 || err.status === 429 || err.status === 404 || err.status === 400) {
+                        continue;
+                    }
+                    throw err;
+                }
             }
-            const clueVector = await getEmbeddingVector(clue);
-            return calculateCluePercentage(secretVector, clueVector);
+            throw new Error(lastError?.message || "所有 AI 語言模型目前皆處於尖峰滿載，請稍後再試");
         }
 
         submitClueBtn.addEventListener('click', async () => {
@@ -283,6 +352,7 @@
             statusMsg.textContent = "";
 
             if (clue.includes(secretWord) || secretWord.includes(clue)) {
+                statusMsg.className = "text-xs text-rose-400 mt-2 min-h-[1rem]";
                 statusMsg.textContent = "違規：提示詞不可直接包含謎底字樣！";
                 return;
             }
@@ -294,6 +364,7 @@
 
             try {
                 const score = await evaluateClueScoreOnly(secretWord, clue);
+                statusMsg.textContent = "";
                 scoreDisplay.textContent = `${score}%`;
 
                 if (score >= 95) {
@@ -316,6 +387,7 @@
             } catch (err) {
                 scoreDisplay.textContent = "錯誤";
                 scoreDisplay.className = "text-5xl font-black text-rose-500";
+                statusMsg.className = "text-xs text-rose-400 mt-2 min-h-[1rem] break-all";
                 statusMsg.textContent = `連線失敗：${err.message}`;
             } finally {
                 submitClueBtn.disabled = false;
