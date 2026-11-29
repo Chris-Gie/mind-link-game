@@ -230,79 +230,97 @@
             secretInput.focus();
         });
 
-        // 自動取得目前這把 API Key 支援的所有文字生成模型，優先挑選獨立不塞車通道
+        // 抓取此金鑰所有可用的文字生成模型，並把正在塞車的 gemini-3.8-flash 放到最後備用
         async function getCandidateLLMModels() {
             if (cachedAvailableModels && cachedAvailableModels.length > 0) {
                 return cachedAvailableModels;
             }
-            try {
-                const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
-                const res = await fetch(listUrl);
-                if (res.ok) {
-                    const data = await res.json();
-                    const models = (data.models || [])
-                        .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
-                        .map(m => m.name.replace("models/", ""))
-                        .filter(name => !name.includes("embedding") && !name.includes("imagen") && !name.includes("veo") && !name.includes("tts") && !name.includes("robotics"));
-
-                    // 排序優先順序：gemma-3-27b（獨立大腦不跟 flash 搶 503）> flash 系列 > pro 系列
-                    const priority = [
-                        "gemma-3-27b-it",
-                        "gemma-3-12b-it",
-                        "gemini-3.8-flash",
-                        "gemini-3.8-pro"
-                    ];
-                    const sorted = [
-                        ...priority.filter(p => models.includes(p)),
-                        ...models.filter(m => !priority.includes(m))
-                    ];
-                    if (sorted.length > 0) {
-                        cachedAvailableModels = sorted;
-                        return sorted;
-                    }
-                }
-            } catch (e) {
-                console.warn("ListModels fallback:", e);
+            const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
+            const res = await fetch(listUrl);
+            if (!res.ok) {
+                const errData = await res.json().catch(() => ({}));
+                throw new Error(errData?.error?.message || `無法取得模型清單 (HTTP ${res.status})`);
             }
-            return ["gemma-3-27b-it", "gemini-3.8-flash"];
+            const data = await res.json();
+            const allTextModels = (data.models || [])
+                .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+                .map(m => m.name.replace("models/", ""))
+                .filter(name =>
+                    !name.includes("embedding") &&
+                    !name.includes("imagen") &&
+                    !name.includes("veo") &&
+                    !name.includes("tts") &&
+                    !name.includes("robotics") &&
+                    !name.includes("computer-use") &&
+                    !name.includes("deep-research")
+                );
+
+            // 優先排序：任何帶 lite 或 2.0/2.5 或 gemma 的極速模型排最前面，把塞車的 3.8-flash 放最後
+            const fastModels = allTextModels.filter(m =>
+                m !== "gemini-3.8-flash" &&
+                (m.includes("lite") || m.includes("gemma") || m.includes("flash"))
+            );
+            const otherModels = allTextModels.filter(m =>
+                m !== "gemini-3.8-flash" && !fastModels.includes(m)
+            );
+            const sorted = [...fastModels, ...otherModels];
+            if (allTextModels.includes("gemini-3.8-flash")) {
+                sorted.push("gemini-3.8-flash");
+            }
+
+            if (sorted.length === 0) {
+                throw new Error("此 API Key 沒有任何可用的文字生成模型");
+            }
+
+            cachedAvailableModels = sorted;
+            return sorted;
         }
 
-        async function callLLMOnce(modelName, promptText) {
+        // 單次呼叫模型，加上 5 秒超時（超過 5 秒還沒回就立刻放棄並切換下一個不塞車的模型）
+        async function callLLMWithFastTimeout(modelName, promptText, timeoutMs = 5000) {
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const isGemma = modelName.startsWith("gemma");
+            const controller = new AbortController();
+            const timer = setTimeout(() => controller.abort(), timeoutMs);
 
-            const bodyPayload = {
-                contents: [{ parts: [{ text: promptText }] }],
-                generationConfig: {
-                    temperature: 0.2
+            try {
+                const response = await fetch(apiUrl, {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        contents: [{ parts: [{ text: promptText }] }],
+                        generationConfig: {
+                            temperature: 0.2,
+                            maxOutputTokens: 16
+                        }
+                    }),
+                    signal: controller.signal
+                });
+
+                clearTimeout(timer);
+
+                if (!response.ok) {
+                    const errData = await response.json().catch(() => ({}));
+                    const err = new Error(errData?.error?.message || `HTTP ${response.status}`);
+                    err.status = response.status;
+                    throw err;
                 }
-            };
 
-            // Gemini 系列關閉深度思考以確保秒回（Gemma 無需此參數）
-            if (!isGemma) {
-                bodyPayload.generationConfig.thinkingConfig = { thinkingBudget: 0 };
-            }
+                const data = await response.json();
+                const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+                const match = rawText.match(/\d+/);
+                if (!match) throw new Error(`無法解析分數：${rawText}`);
 
-            const response = await fetch(apiUrl, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify(bodyPayload)
-            });
-
-            if (!response.ok) {
-                const errData = await response.json().catch(() => ({}));
-                const err = new Error(errData?.error?.message || `HTTP ${response.status}`);
-                err.status = response.status;
+                let score = parseInt(match[0], 10);
+                return Math.min(100, Math.max(0, score));
+            } catch (err) {
+                clearTimeout(timer);
+                if (err.name === 'AbortError') {
+                    const timeoutErr = new Error("模型回應超過 5 秒，自動切換");
+                    timeoutErr.isTimeout = true;
+                    throw timeoutErr;
+                }
                 throw err;
             }
-
-            const data = await response.json();
-            const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-            const match = rawText.match(/\d+/);
-            if (!match) throw new Error(`無法解析回傳內容：${rawText}`);
-
-            let score = parseInt(match[0], 10);
-            return Math.min(100, Math.max(0, score));
         }
 
         async function evaluateClueScoreOnly(secret, clue) {
@@ -324,25 +342,24 @@
             const models = await getCandidateLLMModels();
             let lastError = null;
 
-            for (let i = 0; i < Math.min(models.length, 5); i++) {
+            for (let i = 0; i < models.length; i++) {
                 const currentModel = models[i];
+                // 最後一個備援模型給 12 秒，前面測試通道給 5 秒快速切換
+                const timeout = (i === models.length - 1) ? 12000 : 5000;
                 try {
                     statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
-                    statusMsg.textContent = `AI 思考評分中 (${currentModel})...`;
-                    const score = await callLLMOnce(currentModel, promptText);
-                    // 若該模型成功，將它移到最前面加速下一題
+                    statusMsg.textContent = `AI 評分中 (${currentModel})...`;
+                    const score = await callLLMWithFastTimeout(currentModel, promptText, timeout);
+                    // 成功後把這個暢通的模型鎖定到第一位，下一題 1 秒直接秒回
                     cachedAvailableModels = [currentModel, ...models.filter(m => m !== currentModel)];
                     return score;
                 } catch (err) {
                     lastError = err;
-                    // 遇到 503 塞車、429 限流或 404 不支援時，自動切換下一個 LLM 模型
-                    if (err.status === 503 || err.status === 429 || err.status === 404 || err.status === 400) {
-                        continue;
-                    }
-                    throw err;
+                    // 不管是 503 塞車、429 限流、404 不支援或超過 5 秒太慢，立刻換下一個模型
+                    continue;
                 }
             }
-            throw new Error(lastError?.message || "所有 AI 語言模型目前皆處於尖峰滿載，請稍後再試");
+            throw new Error(lastError?.message || "所有可用 AI 模型皆回應逾時，請稍後再試");
         }
 
         submitClueBtn.addEventListener('click', async () => {
