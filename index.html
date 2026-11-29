@@ -1,14 +1,14 @@
 <!DOCTYPE html>
-<html lang="zh-TW">
+<html lang="en">
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>心靈感應：關聯度大挑戰</title>
+    <title>Mind Link: Semantic Association Challenge</title>
     <script src="https://cdn.tailwindcss.com"></script>
     <style>
-        @import url('https://fonts.googleapis.com/css2?family=Noto+Sans+TC:wght@400;700;900&display=swap');
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;600;800;900&display=swap');
         body {
-            font-family: 'Noto Sans TC', sans-serif;
+            font-family: 'Inter', sans-serif;
             background-color: #0f172a;
             color: #f8fafc;
         }
@@ -25,84 +25,84 @@
 
     <div id="app" class="w-full max-w-md bg-slate-800/90 border border-slate-700 rounded-3xl shadow-2xl p-6 space-y-6">
         <div class="text-center space-y-1">
-            <h1 class="text-2xl font-black tracking-wider text-amber-400">心靈感應：關聯度大挑戰</h1>
-            <p class="text-xs text-slate-400">出題者給線索，關聯度超過 95% 全員搶答！</p>
+            <h1 class="text-2xl font-black tracking-wide text-amber-400">Mind Link Challenge</h1>
+            <p class="text-xs text-slate-400">Give clues to reach 95%+ relevance — then everyone guesses!</p>
         </div>
 
-        <!-- 階段零：設定 API Key -->
+        <!-- Stage 0: API Key Setup -->
         <div id="apiKeySection" class="space-y-4">
             <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-slate-300 space-y-1">
-                <div class="font-bold text-amber-400">🔑 首次使用請輸入 Gemini API Key</div>
-                <p class="text-slate-400">金鑰僅儲存在目前的瀏覽器中，不會上傳至公開程式碼。</p>
+                <div class="font-bold text-amber-400">🔑 Enter Gemini API Key</div>
+                <p class="text-slate-400">Your key is saved locally in your browser and never uploaded to public code.</p>
             </div>
-            <input id="apiKeyInput" type="password" placeholder="貼上你的 Gemini API Key..."
+            <input id="apiKeyInput" type="password" placeholder="Paste your Gemini API Key..."
                 class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-amber-400" />
             <button id="saveKeyBtn"
                 class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base transition shadow-lg">
-                儲存金鑰並進入遊戲
+                Save Key & Enter Game
             </button>
         </div>
 
-        <!-- 階段一：設定謎底 -->
+        <!-- Stage 1: Set Secret Word -->
         <div id="setupSection" class="hidden space-y-4">
             <div class="flex justify-between items-center">
                 <button id="copyInviteBtn" class="text-xs px-2.5 py-1 rounded-lg bg-slate-700/80 hover:bg-slate-600 text-emerald-300 font-bold">
-                    📋 複製免設定邀請連結
+                    📋 Copy Invite Link
                 </button>
                 <button id="changeKeyBtn" class="text-xs text-slate-400 hover:text-amber-400 underline">
-                    重設 API Key
+                    Reset API Key
                 </button>
             </div>
             <div class="space-y-2">
-                <label class="block text-sm font-bold text-slate-300">設定本局謎底（支援中文輸入）</label>
-                <input id="secretInput" type="text" placeholder="請輸入謎底，例如：珍珠奶茶"
+                <label class="block text-sm font-bold text-slate-300">Set Secret Word (English)</label>
+                <input id="secretInput" type="text" placeholder="e.g., Bubble Tea, Astronaut, Guitar..."
                     class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-lg focus:outline-none focus:border-amber-400" />
             </div>
             <button id="lockSecretBtn"
                 class="w-full py-3.5 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-black text-lg transition shadow-lg">
-                鎖定謎底並開始
+                Lock Secret & Start
             </button>
         </div>
 
-        <!-- 階段二：遊戲進行中 -->
+        <!-- Stage 2: Gameplay -->
         <div id="gameSection" class="hidden space-y-5">
             <div class="flex items-center justify-between bg-slate-900/80 px-4 py-3 rounded-xl border border-slate-700">
                 <div class="flex items-center space-x-2">
-                    <span class="text-xs text-slate-400">本局謎底：</span>
+                    <span class="text-xs text-slate-400">Secret:</span>
                     <span id="secretDisplay" class="font-bold tracking-widest text-amber-400">●●●●</span>
                 </div>
                 <div class="flex items-center space-x-2">
                     <button id="togglePeekBtn" class="text-xs px-2.5 py-1 rounded-lg bg-slate-700 hover:bg-slate-600 text-slate-200">
-                        顯示
+                        Show
                     </button>
                     <button id="resetGameBtn" class="text-xs px-2.5 py-1 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-rose-200">
-                        換新題目
+                        New Word
                     </button>
                 </div>
             </div>
 
             <div id="winBanner" class="hidden p-4 rounded-2xl border-2 text-center alert-95 shadow-xl">
-                <div class="text-2xl font-black text-amber-300">🚨 達到 95%！🚨</div>
-                <div class="text-base font-bold text-white mt-1">所有玩家立刻開始猜答案！</div>
+                <div class="text-2xl font-black text-amber-300">🚨 95%+ REACHED! 🚨</div>
+                <div class="text-base font-bold text-white mt-1">All players guess the secret word now!</div>
             </div>
 
             <div class="bg-slate-900 rounded-2xl p-6 text-center border border-slate-700/80">
-                <div class="text-xs text-slate-400 mb-1">最新線索關聯度</div>
+                <div class="text-xs text-slate-400 mb-1">Latest Clue Relevance</div>
                 <div id="scoreDisplay" class="text-6xl font-black text-slate-500">--%</div>
                 <div id="statusMsg" class="text-xs text-slate-400 mt-2 min-h-[1rem] break-all"></div>
             </div>
 
             <div class="flex space-x-2">
-                <input id="clueInput" type="text" placeholder="輸入提示詞..."
+                <input id="clueInput" type="text" placeholder="Enter a clue word or phrase..."
                     class="flex-1 px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white focus:outline-none focus:border-sky-400" />
                 <button id="submitClueBtn"
                     class="px-5 py-3 rounded-xl bg-sky-500 hover:bg-sky-400 text-slate-950 font-black transition disabled:opacity-50">
-                    送出
+                    Send
                 </button>
             </div>
 
             <div class="space-y-2">
-                <div class="text-xs font-bold text-slate-400">線索紀錄</div>
+                <div class="text-xs font-bold text-slate-400">Clue History</div>
                 <div id="historyList" class="max-h-48 overflow-y-auto space-y-1.5 pr-1"></div>
             </div>
         </div>
@@ -168,10 +168,10 @@
             try {
                 await navigator.clipboard.writeText(inviteUrl);
                 const originalText = copyInviteBtn.textContent;
-                copyInviteBtn.textContent = "✅ 已複製專屬邀請連結！";
+                copyInviteBtn.textContent = "✅ Invite Link Copied!";
                 setTimeout(() => copyInviteBtn.textContent = originalText, 2500);
             } catch {
-                prompt("請手動複製下方專屬邀請連結傳給朋友：", inviteUrl);
+                prompt("Copy this invite link to share with friends:", inviteUrl);
             }
         });
 
@@ -204,7 +204,7 @@
             secretWord = val;
             isPeeking = false;
             secretDisplay.textContent = "●".repeat(secretWord.length);
-            togglePeekBtn.textContent = "顯示";
+            togglePeekBtn.textContent = "Show";
             setupSection.classList.add('hidden');
             gameSection.classList.remove('hidden');
             clueInput.focus();
@@ -213,7 +213,7 @@
         togglePeekBtn.addEventListener('click', () => {
             isPeeking = !isPeeking;
             secretDisplay.textContent = isPeeking ? secretWord : "●".repeat(secretWord.length);
-            togglePeekBtn.textContent = isPeeking ? "隱藏" : "顯示";
+            togglePeekBtn.textContent = isPeeking ? "Hide" : "Show";
         });
 
         resetGameBtn.addEventListener('click', () => {
@@ -238,7 +238,7 @@
             const res = await fetch(listUrl);
             if (!res.ok) {
                 const errData = await res.json().catch(() => ({}));
-                throw new Error(errData?.error?.message || `無法取得模型清單 (HTTP ${res.status})`);
+                throw new Error(errData?.error?.message || `Failed to list models (HTTP ${res.status})`);
             }
             const data = await res.json();
             const allTextModels = (data.models || [])
@@ -267,7 +267,7 @@
             }
 
             if (sorted.length === 0) {
-                throw new Error("此 API Key 沒有任何可用的文字生成模型");
+                throw new Error("No text generation models available for this API Key.");
             }
 
             cachedAvailableModels = sorted;
@@ -285,7 +285,6 @@
                 maxOutputTokens: 256
             };
 
-            // 非 Gemma 模型啟用 JSON 結構化輸出，並將思考預算壓至最低以兼顧速度與準確度
             if (!isGemma) {
                 generationConfig.responseMimeType = "application/json";
                 generationConfig.thinkingConfig = { thinkingBudget: 0 };
@@ -314,7 +313,6 @@
                 const data = await response.json();
                 const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
 
-                // 優先解析 JSON 內的 score 欄位
                 try {
                     const parsed = JSON.parse(rawText);
                     if (typeof parsed.score === 'number') {
@@ -322,16 +320,15 @@
                     }
                 } catch {}
 
-                // 若模型回傳純文字，抓取最後一個出現的數字（避開理由裡的數字）
                 const matches = rawText.match(/\d+/g);
-                if (!matches || matches.length === 0) throw new Error(`無法解析分數：${rawText}`);
+                if (!matches || matches.length === 0) throw new Error(`Unable to parse score: ${rawText}`);
 
                 let score = parseInt(matches[matches.length - 1], 10);
                 return Math.min(100, Math.max(0, score));
             } catch (err) {
                 clearTimeout(timer);
                 if (err.name === 'AbortError') {
-                    const timeoutErr = new Error("模型回應逾時，自動切換");
+                    const timeoutErr = new Error("Model timed out, switching...");
                     timeoutErr.isTimeout = true;
                     throw timeoutErr;
                 }
@@ -340,21 +337,21 @@
         }
 
         async function evaluateClueScoreOnly(secret, clue) {
-            const promptText = `你是一個繁體中文猜謎遊戲的專業語意評分裁判。
-請站在台灣人的生活常識、文化背景、直覺聯想角度，評估「謎底」與「提示詞」的關聯程度。
+            const promptText = `You are a semantic association judge for an English word-guessing party game.
+Evaluate how strongly the "Clue" relates to the "Secret Word" based on common sense, everyday life, cultural associations, and intuitive thinking.
 
-請務必先簡短分析兩者在生活經驗、外觀、用途、分類或文化上的關聯，再給出 0 到 100 的整數分數：
-- 90 ~ 99 分：幾乎直接點破謎底、同義詞、或專屬靈魂特徵（例如謎底「貓」，提示「喵喵叫」、「貓砂」；謎底「奶茶」，提示「波霸」）。
-- 75 ~ 89 分：高度相關、一聽就非常明顯指向謎底（例如謎底「貓」，提示「肉泥」、「老虎」、「抓老鼠」；謎底「奶茶」，提示「珍珠」）。
-- 55 ~ 74 分：同大類或有明確生活關聯（例如謎底「貓」，提示「寵物」、「狗」、「毛茸茸」；謎底「奶茶」，提示「飲料」）。
-- 25 ~ 54 分：間接關聯、需繞一兩個彎才能聯想到（例如謎底「貓」，提示「咖啡廳」、「傲嬌」）。
-- 0 ~ 24 分：幾乎完全無關（例如謎底「貓」，提示「電視」、「螺絲起子」、「微積分」）。
+First write a brief reason (under 15 words) explaining the connection, then assign an integer score from 0 to 100:
+- 90 to 99: Almost gives it away, synonym, or iconic signature trait (e.g., Secret "Cat" -> Clue "Meow" or "Litter box"; Secret "Bubble Tea" -> Clue "Tapioca pearls").
+- 75 to 89: Strongly related, immediately points players in the right direction (e.g., Secret "Cat" -> Clue "Tiger", "Purr", or "Chasing mice").
+- 55 to 74: Same broad category or clear everyday link (e.g., Secret "Cat" -> Clue "Pet", "Dog", or "Furry").
+- 25 to 54: Indirect connection requiring a mental leap (e.g., Secret "Cat" -> Clue "Cafe" or "Independent").
+- 0 to 24: Completely unrelated (e.g., Secret "Cat" -> Clue "Television", "Screwdriver", or "Calculus").
 
-請嚴格以 JSON 格式回傳，包含 reason（15字以內簡短關聯理由）與 score（0-100整數）：
+Respond strictly in JSON format with "reason" and "score" (integer 0-100):
 {"reason": "...", "score": 80}
 
-謎底：${secret}
-提示詞：${clue}`;
+Secret Word: ${secret}
+Clue: ${clue}`;
 
             const models = await getCandidateLLMModels();
             let lastError = null;
@@ -364,7 +361,7 @@
                 const timeout = (i === models.length - 1) ? 12000 : 6000;
                 try {
                     statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
-                    statusMsg.textContent = `AI 評分中 (${currentModel})...`;
+                    statusMsg.textContent = `AI evaluating (${currentModel})...`;
                     const score = await callLLMWithFastTimeout(currentModel, promptText, timeout);
                     cachedAvailableModels = [currentModel, ...models.filter(m => m !== currentModel)];
                     return score;
@@ -373,7 +370,7 @@
                     continue;
                 }
             }
-            throw new Error(lastError?.message || "所有可用 AI 模型皆回應逾時，請稍後再試");
+            throw new Error(lastError?.message || "All available AI models timed out. Please try again.");
         }
 
         submitClueBtn.addEventListener('click', async () => {
@@ -382,14 +379,17 @@
 
             statusMsg.textContent = "";
 
-            if (clue.includes(secretWord) || secretWord.includes(clue)) {
+            // Case-insensitive spoiler check for English words
+            const lowerClue = clue.toLowerCase();
+            const lowerSecret = secretWord.toLowerCase();
+            if (lowerClue.includes(lowerSecret) || lowerSecret.includes(lowerClue)) {
                 statusMsg.className = "text-xs text-rose-400 mt-2 min-h-[1rem]";
-                statusMsg.textContent = "違規：提示詞不可直接包含謎底字樣！";
+                statusMsg.textContent = "Invalid clue: Cannot directly contain the secret word!";
                 return;
             }
 
             submitClueBtn.disabled = true;
-            submitClueBtn.textContent = "計算中";
+            submitClueBtn.textContent = "...";
             scoreDisplay.textContent = "...";
             scoreDisplay.className = "text-6xl font-black text-sky-400 animate-pulse";
 
@@ -416,13 +416,13 @@
                 historyList.prepend(item);
                 clueInput.value = "";
             } catch (err) {
-                scoreDisplay.textContent = "錯誤";
+                scoreDisplay.textContent = "Error";
                 scoreDisplay.className = "text-5xl font-black text-rose-500";
                 statusMsg.className = "text-xs text-rose-400 mt-2 min-h-[1rem] break-all";
-                statusMsg.textContent = `連線失敗：${err.message}`;
+                statusMsg.textContent = `Connection failed: ${err.message}`;
             } finally {
                 submitClueBtn.disabled = false;
-                submitClueBtn.textContent = "送出";
+                submitClueBtn.textContent = "Send";
                 clueInput.focus();
             }
         });
