@@ -29,8 +29,27 @@
             <p class="text-xs text-slate-400">出題者給線索，關聯度超過 95% 全員搶答！</p>
         </div>
 
+        <!-- 階段零：設定 API Key（僅儲存在本機瀏覽器，不會外洩） -->
+        <div id="apiKeySection" class="space-y-4">
+            <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-slate-300 space-y-1">
+                <div class="font-bold text-amber-400">🔑 首次使用請輸入 Gemini API Key</div>
+                <p class="text-slate-400">金鑰僅儲存在你目前的瀏覽器中，不會上傳至公開程式碼。</p>
+            </div>
+            <input id="apiKeyInput" type="password" placeholder="貼上你的 Gemini API Key..."
+                class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-amber-400" />
+            <button id="saveKeyBtn"
+                class="w-full py-3.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-black text-base transition shadow-lg">
+                儲存金鑰並進入遊戲
+            </button>
+        </div>
+
         <!-- 階段一：設定謎底 -->
-        <div id="setupSection" class="space-y-4">
+        <div id="setupSection" class="hidden space-y-4">
+            <div class="flex justify-end">
+                <button id="changeKeyBtn" class="text-xs text-slate-400 hover:text-amber-400 underline">
+                    重設 API Key
+                </button>
+            </div>
             <div class="space-y-2">
                 <label class="block text-sm font-bold text-slate-300">設定本局謎底（支援中文輸入）</label>
                 <input id="secretInput" type="text" placeholder="請輸入謎底，例如：珍珠奶茶"
@@ -92,12 +111,16 @@
     </div>
 
     <script>
-        // 你的 Gemini API Key（已套用你最新提供的 AQ 金鑰）
-        const apiKey = "AQ.Ab8RN6LIKOh9ylv-uUI6qta9qsTqhmlJx_28gZntK5-c_5LC_A";
-
+        const STORAGE_KEY = "gemini_mind_link_api_key";
+        let apiKey = localStorage.getItem(STORAGE_KEY) || "";
         let secretWord = "";
         let isPeeking = false;
         let isComposing = false;
+
+        const apiKeySection = document.getElementById('apiKeySection');
+        const apiKeyInput = document.getElementById('apiKeyInput');
+        const saveKeyBtn = document.getElementById('saveKeyBtn');
+        const changeKeyBtn = document.getElementById('changeKeyBtn');
 
         const setupSection = document.getElementById('setupSection');
         const gameSection = document.getElementById('gameSection');
@@ -113,7 +136,32 @@
         const submitClueBtn = document.getElementById('submitClueBtn');
         const historyList = document.getElementById('historyList');
 
-        // 處理中文輸入法組字狀態，避免選字按 Enter 誤送出
+        // 初始化畫面狀態
+        if (apiKey) {
+            apiKeySection.classList.add('hidden');
+            setupSection.classList.remove('hidden');
+        }
+
+        saveKeyBtn.addEventListener('click', () => {
+            const val = apiKeyInput.value.trim();
+            if (!val) return;
+            apiKey = val;
+            localStorage.setItem(STORAGE_KEY, apiKey);
+            apiKeySection.classList.add('hidden');
+            setupSection.classList.remove('hidden');
+            secretInput.focus();
+        });
+
+        changeKeyBtn.addEventListener('click', () => {
+            localStorage.removeItem(STORAGE_KEY);
+            apiKey = "";
+            apiKeyInput.value = "";
+            setupSection.classList.add('hidden');
+            apiKeySection.classList.remove('hidden');
+            apiKeyInput.focus();
+        });
+
+        // 處理中文輸入法組字狀態
         [secretInput, clueInput].forEach(el => {
             el.addEventListener('compositionstart', () => isComposing = true);
             el.addEventListener('compositionend', () => isComposing = false);
@@ -127,7 +175,6 @@
             if (e.key === 'Enter' && !isComposing) submitClueBtn.click();
         });
 
-        // 鎖定謎底
         lockSecretBtn.addEventListener('click', () => {
             const val = secretInput.value.trim();
             if (!val) return;
@@ -140,14 +187,12 @@
             clueInput.focus();
         });
 
-        // 偷看/隱藏謎底
         togglePeekBtn.addEventListener('click', () => {
             isPeeking = !isPeeking;
             secretDisplay.textContent = isPeeking ? secretWord : "●".repeat(secretWord.length);
             togglePeekBtn.textContent = isPeeking ? "隱藏" : "顯示";
         });
 
-        // 重新開始
         resetGameBtn.addEventListener('click', () => {
             secretWord = "";
             secretInput.value = "";
@@ -162,9 +207,8 @@
             secretInput.focus();
         });
 
-        // 呼叫 Gemini API 計算關聯度（採用 X-goog-api-key 標頭與 gemini-flash-latest）
         async function evaluateClueScoreOnly(secret, clue) {
-            const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent";
+            const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent";
 
             const promptText = `你是一個繁體中文猜謎遊戲的語意關聯度計算引擎。
 請評估「謎底」與「提示詞」在語意、聯想、特徵、類別上的關聯程度，並給出 0 到 100 的整數分數。
@@ -208,14 +252,12 @@
             return Math.min(100, Math.max(0, score));
         }
 
-        // 送出提示詞
         submitClueBtn.addEventListener('click', async () => {
             const clue = clueInput.value.trim();
             if (!clue || submitClueBtn.disabled) return;
 
             statusMsg.textContent = "";
 
-            // 防暴雷檢查：提示詞不能直接包含謎底字元
             if (clue.includes(secretWord) || secretWord.includes(clue)) {
                 statusMsg.textContent = "違規：提示詞不可直接包含謎底字樣！";
                 return;
@@ -239,7 +281,6 @@
                     scoreDisplay.className = "text-6xl font-black text-sky-400";
                 }
 
-                // 新增至歷史紀錄
                 const item = document.createElement('div');
                 item.className = "flex justify-between items-center bg-slate-900/70 px-3.5 py-2 rounded-xl border border-slate-700/60";
                 item.innerHTML = `
