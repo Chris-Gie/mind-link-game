@@ -29,11 +29,11 @@
             <p class="text-xs text-slate-400">出題者給線索，關聯度超過 95% 全員搶答！</p>
         </div>
 
-        <!-- 階段零：設定 API Key（僅儲存在本機瀏覽器，不會外洩） -->
+        <!-- 階段零：設定 API Key（若網址未帶 ?key= 且瀏覽器無紀錄時顯示） -->
         <div id="apiKeySection" class="space-y-4">
             <div class="p-3.5 rounded-xl bg-slate-900/90 border border-slate-700 text-xs text-slate-300 space-y-1">
                 <div class="font-bold text-amber-400">🔑 首次使用請輸入 Gemini API Key</div>
-                <p class="text-slate-400">金鑰僅儲存在你目前的瀏覽器中，不會上傳至公開程式碼。</p>
+                <p class="text-slate-400">若使用主持人提供的專屬連結開啟，將會自動完成設定。</p>
             </div>
             <input id="apiKeyInput" type="password" placeholder="貼上你的 Gemini API Key..."
                 class="w-full px-4 py-3 rounded-xl bg-slate-900 border border-slate-600 text-white text-sm focus:outline-none focus:border-amber-400" />
@@ -45,7 +45,10 @@
 
         <!-- 階段一：設定謎底 -->
         <div id="setupSection" class="hidden space-y-4">
-            <div class="flex justify-end">
+            <div class="flex justify-between items-center">
+                <button id="copyInviteBtn" class="text-xs px-2.5 py-1 rounded-lg bg-slate-700/80 hover:bg-slate-600 text-emerald-300 font-bold">
+                    📋 複製免設定邀請連結
+                </button>
                 <button id="changeKeyBtn" class="text-xs text-slate-400 hover:text-amber-400 underline">
                     重設 API Key
                 </button>
@@ -112,6 +115,18 @@
 
     <script>
         const STORAGE_KEY = "gemini_mind_link_api_key";
+
+        // 1. 優先檢查網址是否帶有 ?key= 參數
+        const urlParams = new URLSearchParams(window.location.search);
+        const urlKey = urlParams.get('key');
+
+        if (urlKey && urlKey.trim()) {
+            localStorage.setItem(STORAGE_KEY, urlKey.trim());
+            // 自動清除網址列上的 ?key= 參數，避免截圖或分享畫面時直接露出金鑰
+            const cleanUrl = window.location.origin + window.location.pathname;
+            window.history.replaceState({}, document.title, cleanUrl);
+        }
+
         let apiKey = localStorage.getItem(STORAGE_KEY) || "";
         let secretWord = "";
         let isPeeking = false;
@@ -121,6 +136,7 @@
         const apiKeyInput = document.getElementById('apiKeyInput');
         const saveKeyBtn = document.getElementById('saveKeyBtn');
         const changeKeyBtn = document.getElementById('changeKeyBtn');
+        const copyInviteBtn = document.getElementById('copyInviteBtn');
 
         const setupSection = document.getElementById('setupSection');
         const gameSection = document.getElementById('gameSection');
@@ -136,7 +152,7 @@
         const submitClueBtn = document.getElementById('submitClueBtn');
         const historyList = document.getElementById('historyList');
 
-        // 初始化畫面狀態
+        // 初始化畫面狀態：有金鑰就直接進入設定謎底畫面
         if (apiKey) {
             apiKeySection.classList.add('hidden');
             setupSection.classList.remove('hidden');
@@ -150,6 +166,20 @@
             apiKeySection.classList.add('hidden');
             setupSection.classList.remove('hidden');
             secretInput.focus();
+        });
+
+        // 一鍵複製包含 ?key= 的邀請連結給朋友
+        copyInviteBtn.addEventListener('click', async () => {
+            if (!apiKey) return;
+            const inviteUrl = `${window.location.origin}${window.location.pathname}?key=${encodeURIComponent(apiKey)}`;
+            try {
+                await navigator.clipboard.writeText(inviteUrl);
+                const originalText = copyInviteBtn.textContent;
+                copyInviteBtn.textContent = "✅ 已複製專屬邀請連結！";
+                setTimeout(() => copyInviteBtn.textContent = originalText, 2500);
+            } catch {
+                prompt("請手動複製下方專屬邀請連結傳給朋友：", inviteUrl);
+            }
         });
 
         changeKeyBtn.addEventListener('click', () => {
@@ -208,7 +238,7 @@
         });
 
         async function evaluateClueScoreOnly(secret, clue) {
-           const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
+            const apiUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent";
 
             const promptText = `你是一個繁體中文猜謎遊戲的語意關聯度計算引擎。
 請評估「謎底」與「提示詞」在語意、聯想、特徵、類別上的關聯程度，並給出 0 到 100 的整數分數。
