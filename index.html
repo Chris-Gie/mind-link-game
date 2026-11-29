@@ -230,7 +230,6 @@
             secretInput.focus();
         });
 
-        // 抓取此金鑰所有可用的文字生成模型，並把正在塞車的 gemini-3.8-flash 放到最後備用
         async function getCandidateLLMModels() {
             if (cachedAvailableModels && cachedAvailableModels.length > 0) {
                 return cachedAvailableModels;
@@ -255,7 +254,6 @@
                     !name.includes("deep-research")
                 );
 
-            // 優先排序：任何帶 lite 或 2.0/2.5 或 gemma 的極速模型排最前面，把塞車的 3.8-flash 放最後
             const fastModels = allTextModels.filter(m =>
                 m !== "gemini-3.8-flash" &&
                 (m.includes("lite") || m.includes("gemma") || m.includes("flash"))
@@ -276,11 +274,22 @@
             return sorted;
         }
 
-        // 單次呼叫模型，加上 5 秒超時（超過 5 秒還沒回就立刻放棄並切換下一個不塞車的模型）
-        async function callLLMWithFastTimeout(modelName, promptText, timeoutMs = 5000) {
+        async function callLLMWithFastTimeout(modelName, promptText, timeoutMs = 6000) {
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
             const controller = new AbortController();
             const timer = setTimeout(() => controller.abort(), timeoutMs);
+            const isGemma = modelName.startsWith("gemma");
+
+            const generationConfig = {
+                temperature: 0.3,
+                maxOutputTokens: 256
+            };
+
+            // 非 Gemma 模型啟用 JSON 結構化輸出，並將思考預算壓至最低以兼顧速度與準確度
+            if (!isGemma) {
+                generationConfig.responseMimeType = "application/json";
+                generationConfig.thinkingConfig = { thinkingBudget: 0 };
+            }
 
             try {
                 const response = await fetch(apiUrl, {
@@ -288,10 +297,7 @@
                     headers: { 'Content-Type': 'application/json' },
                     body: JSON.stringify({
                         contents: [{ parts: [{ text: promptText }] }],
-                        generationConfig: {
-                            temperature: 0.2,
-                            maxOutputTokens: 16
-                        }
+                        generationConfig: generationConfig
                     }),
                     signal: controller.signal
                 });
@@ -307,15 +313,25 @@
 
                 const data = await response.json();
                 const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-                const match = rawText.match(/\d+/);
-                if (!match) throw new Error(`無法解析分數：${rawText}`);
 
-                let score = parseInt(match[0], 10);
+                // 優先解析 JSON 內的 score 欄位
+                try {
+                    const parsed = JSON.parse(rawText);
+                    if (typeof parsed.score === 'number') {
+                        return Math.min(100, Math.max(0, Math.round(parsed.score)));
+                    }
+                } catch {}
+
+                // 若模型回傳純文字，抓取最後一個出現的數字（避開理由裡的數字）
+                const matches = rawText.match(/\d+/g);
+                if (!matches || matches.length === 0) throw new Error(`無法解析分數：${rawText}`);
+
+                let score = parseInt(matches[matches.length - 1], 10);
                 return Math.min(100, Math.max(0, score));
             } catch (err) {
                 clearTimeout(timer);
                 if (err.name === 'AbortError') {
-                    const timeoutErr = new Error("模型回應超過 5 秒，自動切換");
+                    const timeoutErr = new Error("模型回應逾時，自動切換");
                     timeoutErr.isTimeout = true;
                     throw timeoutErr;
                 }
@@ -324,17 +340,18 @@
         }
 
         async function evaluateClueScoreOnly(secret, clue) {
-            const promptText = `你是一個繁體中文猜謎遊戲的語意關聯度評分裁判。
-請站在人類直覺、生活常識、文化聯想的角度，評估「謎底」與「提示詞」的關聯程度，給出 0 到 100 的整數分數。
+            const promptText = `你是一個繁體中文猜謎遊戲的專業語意評分裁判。
+請站在台灣人的生活常識、文化背景、直覺聯想角度，評估「謎底」與「提示詞」的關聯程度。
 
-評分標準範例（謎底假設為「珍珠奶茶」）：
-- 幾乎直接點破、同義詞或核心靈魂搭配（例如「波霸」、「黑糖珍珠」、「手搖飲招牌」）：給 90 ~ 99 分。
-- 高度相關、一聽就很有方向（例如「珍珠」、「台灣飲料」、「吸管」）：給 75 ~ 89 分。
-- 同類別或有間接關聯（例如「飲料」、「喝的」、「甜的」）：給 45 ~ 74 分。
-- 勉強扯上邊（例如「約會」、「逛街」）：給 15 ~ 44 分。
-- 完全無關（例如「電視」、「天空」、「螺絲起子」）：給 0 ~ 14 分。
+請務必先簡短分析兩者在生活經驗、外觀、用途、分類或文化上的關聯，再給出 0 到 100 的整數分數：
+- 90 ~ 99 分：幾乎直接點破謎底、同義詞、或專屬靈魂特徵（例如謎底「貓」，提示「喵喵叫」、「貓砂」；謎底「奶茶」，提示「波霸」）。
+- 75 ~ 89 分：高度相關、一聽就非常明顯指向謎底（例如謎底「貓」，提示「肉泥」、「老虎」、「抓老鼠」；謎底「奶茶」，提示「珍珠」）。
+- 55 ~ 74 分：同大類或有明確生活關聯（例如謎底「貓」，提示「寵物」、「狗」、「毛茸茸」；謎底「奶茶」，提示「飲料」）。
+- 25 ~ 54 分：間接關聯、需繞一兩個彎才能聯想到（例如謎底「貓」，提示「咖啡廳」、「傲嬌」）。
+- 0 ~ 24 分：幾乎完全無關（例如謎底「貓」，提示「電視」、「螺絲起子」、「微積分」）。
 
-規則：只回傳一個純阿拉伯數字（0-100），絕對不要有任何文字、符號或解釋。
+請嚴格以 JSON 格式回傳，包含 reason（15字以內簡短關聯理由）與 score（0-100整數）：
+{"reason": "...", "score": 80}
 
 謎底：${secret}
 提示詞：${clue}`;
@@ -344,18 +361,15 @@
 
             for (let i = 0; i < models.length; i++) {
                 const currentModel = models[i];
-                // 最後一個備援模型給 12 秒，前面測試通道給 5 秒快速切換
-                const timeout = (i === models.length - 1) ? 12000 : 5000;
+                const timeout = (i === models.length - 1) ? 12000 : 6000;
                 try {
                     statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
                     statusMsg.textContent = `AI 評分中 (${currentModel})...`;
                     const score = await callLLMWithFastTimeout(currentModel, promptText, timeout);
-                    // 成功後把這個暢通的模型鎖定到第一位，下一題 1 秒直接秒回
                     cachedAvailableModels = [currentModel, ...models.filter(m => m !== currentModel)];
                     return score;
                 } catch (err) {
                     lastError = err;
-                    // 不管是 503 塞車、429 限流、404 不支援或超過 5 秒太慢，立刻換下一個模型
                     continue;
                 }
             }
