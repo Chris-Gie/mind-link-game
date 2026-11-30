@@ -12,13 +12,6 @@
             background-color: #0f172a;
             color: #f8fafc;
         }
-        @keyframes pulseAlert {
-            0%, 100% { background-color: #7f1d1d; border-color: #fbbf24; }
-            50% { background-color: #b91c1c; border-color: #fef08a; }
-        }
-        .alert-95 {
-            animation: pulseAlert 0.8s infinite;
-        }
     </style>
 </head>
 <body class="min-h-screen flex flex-col items-center justify-center p-4">
@@ -81,11 +74,6 @@
                 </div>
             </div>
 
-            <div id="winBanner" class="hidden p-4 rounded-2xl border-2 text-center alert-95 shadow-xl">
-                <div class="text-2xl font-black text-amber-300">🚨 95%+ REACHED! 🚨</div>
-                <div class="text-base font-bold text-white mt-1">All players guess the secret word now!</div>
-            </div>
-
             <div class="bg-slate-900 rounded-2xl p-6 text-center border border-slate-700/80">
                 <div class="text-xs text-slate-400 mb-1">Latest Clue Relevance</div>
                 <div id="scoreDisplay" class="text-6xl font-black text-slate-500">--%</div>
@@ -124,7 +112,7 @@
         let secretWord = "";
         let isPeeking = false;
         let isComposing = false;
-        let cachedAvailableModels = null;
+        let lockedFastModel = null;
 
         const apiKeySection = document.getElementById('apiKeySection');
         const apiKeyInput = document.getElementById('apiKeyInput');
@@ -139,7 +127,6 @@
         const secretDisplay = document.getElementById('secretDisplay');
         const togglePeekBtn = document.getElementById('togglePeekBtn');
         const resetGameBtn = document.getElementById('resetGameBtn');
-        const winBanner = document.getElementById('winBanner');
         const scoreDisplay = document.getElementById('scoreDisplay');
         const statusMsg = document.getElementById('statusMsg');
         const clueInput = document.getElementById('clueInput');
@@ -155,7 +142,7 @@
             const val = apiKeyInput.value.trim();
             if (!val) return;
             apiKey = val;
-            cachedAvailableModels = null;
+            lockedFastModel = null;
             localStorage.setItem(STORAGE_KEY, apiKey);
             apiKeySection.classList.add('hidden');
             setupSection.classList.remove('hidden');
@@ -178,7 +165,7 @@
         changeKeyBtn.addEventListener('click', () => {
             localStorage.removeItem(STORAGE_KEY);
             apiKey = "";
-            cachedAvailableModels = null;
+            lockedFastModel = null;
             apiKeyInput.value = "";
             setupSection.classList.add('hidden');
             apiKeySection.classList.remove('hidden');
@@ -224,16 +211,14 @@
             scoreDisplay.textContent = "--%";
             scoreDisplay.className = "text-6xl font-black text-slate-500";
             statusMsg.textContent = "";
-            winBanner.classList.add('hidden');
             gameSection.classList.add('hidden');
             setupSection.classList.remove('hidden');
             secretInput.focus();
         });
 
-        async function getCandidateLLMModels() {
-            if (cachedAvailableModels && cachedAvailableModels.length > 0) {
-                return cachedAvailableModels;
-            }
+        async function getSingleLockedFastModel() {
+            if (lockedFastModel) return lockedFastModel;
+
             const listUrl = `https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(apiKey)}`;
             const res = await fetch(listUrl);
             if (!res.ok) {
@@ -254,90 +239,24 @@
                     !name.includes("deep-research")
                 );
 
-            const fastModels = allTextModels.filter(m =>
-                m !== "gemini-3.8-flash" &&
-                (m.includes("lite") || m.includes("gemma") || m.includes("flash"))
-            );
-            const otherModels = allTextModels.filter(m =>
-                m !== "gemini-3.8-flash" && !fastModels.includes(m)
-            );
-            const sorted = [...fastModels, ...otherModels];
-            if (allTextModels.includes("gemini-3.8-flash")) {
-                sorted.push("gemini-3.8-flash");
+            const chosen =
+                allTextModels.find(m => m.includes("lite")) ||
+                allTextModels.find(m => m.includes("flash") && m !== "gemini-3.8-flash") ||
+                allTextModels[0];
+
+            if (!chosen) {
+                throw new Error("No available text generation model found.");
             }
 
-            if (sorted.length === 0) {
-                throw new Error("No text generation models available for this API Key.");
-            }
-
-            cachedAvailableModels = sorted;
-            return sorted;
-        }
-
-        async function callLLMWithFastTimeout(modelName, promptText, timeoutMs = 6000) {
-            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
-            const controller = new AbortController();
-            const timer = setTimeout(() => controller.abort(), timeoutMs);
-            const isGemma = modelName.startsWith("gemma");
-
-            const generationConfig = {
-                temperature: 0.3,
-                maxOutputTokens: 256
-            };
-
-            if (!isGemma) {
-                generationConfig.responseMimeType = "application/json";
-                generationConfig.thinkingConfig = { thinkingBudget: 0 };
-            }
-
-            try {
-                const response = await fetch(apiUrl, {
-                    method: 'POST',
-                    headers: { 'Content-Type': 'application/json' },
-                    body: JSON.stringify({
-                        contents: [{ parts: [{ text: promptText }] }],
-                        generationConfig: generationConfig
-                    }),
-                    signal: controller.signal
-                });
-
-                clearTimeout(timer);
-
-                if (!response.ok) {
-                    const errData = await response.json().catch(() => ({}));
-                    const err = new Error(errData?.error?.message || `HTTP ${response.status}`);
-                    err.status = response.status;
-                    throw err;
-                }
-
-                const data = await response.json();
-                const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
-
-                try {
-                    const parsed = JSON.parse(rawText);
-                    if (typeof parsed.score === 'number') {
-                        return Math.min(100, Math.max(0, Math.round(parsed.score)));
-                    }
-                } catch {}
-
-                const matches = rawText.match(/\d+/g);
-                if (!matches || matches.length === 0) throw new Error(`Unable to parse score: ${rawText}`);
-
-                let score = parseInt(matches[matches.length - 1], 10);
-                return Math.min(100, Math.max(0, score));
-            } catch (err) {
-                clearTimeout(timer);
-                if (err.name === 'AbortError') {
-                    const timeoutErr = new Error("Model timed out, switching...");
-                    timeoutErr.isTimeout = true;
-                    throw timeoutErr;
-                }
-                throw err;
-            }
+            lockedFastModel = chosen;
+            return lockedFastModel;
         }
 
         async function evaluateClueScoreOnly(secret, clue) {
-            const promptText = `You are a semantic association judge for an English word-guessing party game.
+            const modelName = await getSingleLockedFastModel();
+            const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+
+            const promptText = `You are a consistent semantic association judge for an English word-guessing party game.
 Evaluate how strongly the "Clue" relates to the "Secret Word" based on common sense, everyday life, cultural associations, and intuitive thinking.
 
 First write a brief reason (under 15 words) explaining the connection, then assign an integer score from 0 to 100:
@@ -353,24 +272,43 @@ Respond strictly in JSON format with "reason" and "score" (integer 0-100):
 Secret Word: ${secret}
 Clue: ${clue}`;
 
-            const models = await getCandidateLLMModels();
-            let lastError = null;
+            statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
+            statusMsg.textContent = `Evaluating (${modelName})...`;
 
-            for (let i = 0; i < models.length; i++) {
-                const currentModel = models[i];
-                const timeout = (i === models.length - 1) ? 12000 : 6000;
-                try {
-                    statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
-                    statusMsg.textContent = `AI evaluating (${currentModel})...`;
-                    const score = await callLLMWithFastTimeout(currentModel, promptText, timeout);
-                    cachedAvailableModels = [currentModel, ...models.filter(m => m !== currentModel)];
-                    return score;
-                } catch (err) {
-                    lastError = err;
-                    continue;
-                }
+            const response = await fetch(apiUrl, {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({
+                    contents: [{ parts: [{ text: promptText }] }],
+                    generationConfig: {
+                        temperature: 0,
+                        maxOutputTokens: 256,
+                        responseMimeType: "application/json",
+                        thinkingConfig: { thinkingBudget: 0 }
+                    }
+                })
+            });
+
+            if (!response.ok) {
+                const errData = await response.json().catch(() => ({}));
+                throw new Error(errData?.error?.message || `HTTP ${response.status}`);
             }
-            throw new Error(lastError?.message || "All available AI models timed out. Please try again.");
+
+            const data = await response.json();
+            const rawText = data?.candidates?.[0]?.content?.parts?.[0]?.text || "";
+
+            try {
+                const parsed = JSON.parse(rawText);
+                if (typeof parsed.score === 'number') {
+                    return Math.min(100, Math.max(0, Math.round(parsed.score)));
+                }
+            } catch {}
+
+            const matches = rawText.match(/\d+/g);
+            if (!matches || matches.length === 0) throw new Error(`Unable to parse score: ${rawText}`);
+
+            let score = parseInt(matches[matches.length - 1], 10);
+            return Math.min(100, Math.max(0, score));
         }
 
         submitClueBtn.addEventListener('click', async () => {
@@ -379,7 +317,6 @@ Clue: ${clue}`;
 
             statusMsg.textContent = "";
 
-            // Case-insensitive spoiler check for English words
             const lowerClue = clue.toLowerCase();
             const lowerSecret = secretWord.toLowerCase();
             if (lowerClue.includes(lowerSecret) || lowerSecret.includes(lowerClue)) {
@@ -400,7 +337,6 @@ Clue: ${clue}`;
 
                 if (score >= 95) {
                     scoreDisplay.className = "text-6xl font-black text-amber-400";
-                    winBanner.classList.remove('hidden');
                 } else if (score >= 70) {
                     scoreDisplay.className = "text-6xl font-black text-emerald-400";
                 } else {
