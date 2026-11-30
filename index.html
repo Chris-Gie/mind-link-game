@@ -257,18 +257,18 @@
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
             const isGemma = modelName.startsWith("gemma");
 
-            const promptText = `You are a consistent semantic association judge for an English word-guessing party game.
+            const promptText = `You are a generous and intuitive semantic association judge for an English word-guessing party game where players win when a clue reaches 95%+.
 Evaluate how strongly the "Clue" relates to the "Secret Word" based on common sense, everyday life, cultural associations, and intuitive thinking.
 
 First write a brief reason (under 15 words) explaining the connection, then assign an integer score from 0 to 100:
-- 90 to 99: Almost gives it away, synonym, or iconic signature trait (e.g., Secret "Cat" -> Clue "Meow" or "Litter box"; Secret "Bubble Tea" -> Clue "Tapioca pearls").
-- 75 to 89: Strongly related, immediately points players in the right direction (e.g., Secret "Cat" -> Clue "Tiger", "Purr", or "Chasing mice").
-- 55 to 74: Same broad category or clear everyday link (e.g., Secret "Cat" -> Clue "Pet", "Dog", or "Furry").
+- 95 to 99: Iconic signature trait, core part, closest counterpart, or unmistakable clue that immediately narrows it down (e.g., Secret "Guitar" -> Clue "Six strings", "Fretboard", "Strumming", "Capo", or "Ukulele"; Secret "Cat" -> Clue "Meow", "Litter box", or "Purr").
+- 80 to 94: Strongly related, very helpful directional clue (e.g., Secret "Guitar" -> Clue "Acoustic", "Rockstar", or "Hendrix"; Secret "Cat" -> Clue "Tiger" or "Chasing mice").
+- 55 to 79: Same broad category or clear everyday link (e.g., Secret "Guitar" -> Clue "Music" or "Instrument"; Secret "Cat" -> Clue "Pet" or "Dog").
 - 25 to 54: Indirect connection requiring a mental leap (e.g., Secret "Cat" -> Clue "Cafe" or "Independent").
 - 0 to 24: Completely unrelated (e.g., Secret "Cat" -> Clue "Television", "Screwdriver", or "Calculus").
 
 Respond strictly in JSON format with "reason" and "score" (integer 0-100):
-{"reason": "...", "score": 80}
+{"reason": "...", "score": 95}
 
 Secret Word: ${secret}
 Clue: ${clue}`;
