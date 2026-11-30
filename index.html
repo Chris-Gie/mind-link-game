@@ -255,6 +255,7 @@
         async function evaluateClueScoreOnly(secret, clue) {
             const modelName = await getSingleLockedFastModel();
             const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/${modelName}:generateContent?key=${encodeURIComponent(apiKey)}`;
+            const isGemma = modelName.startsWith("gemma");
 
             const promptText = `You are a consistent semantic association judge for an English word-guessing party game.
 Evaluate how strongly the "Clue" relates to the "Secret Word" based on common sense, everyday life, cultural associations, and intuitive thinking.
@@ -275,17 +276,21 @@ Clue: ${clue}`;
             statusMsg.className = "text-xs text-slate-400 mt-2 min-h-[1rem]";
             statusMsg.textContent = `Evaluating (${modelName})...`;
 
+            const generationConfig = {
+                temperature: 0,
+                maxOutputTokens: 512
+            };
+
+            if (!isGemma) {
+                generationConfig.responseMimeType = "application/json";
+            }
+
             const response = await fetch(apiUrl, {
                 method: 'POST',
                 headers: { 'Content-Type': 'application/json' },
                 body: JSON.stringify({
                     contents: [{ parts: [{ text: promptText }] }],
-                    generationConfig: {
-                        temperature: 0,
-                        maxOutputTokens: 256,
-                        responseMimeType: "application/json",
-                        thinkingConfig: { thinkingBudget: 0 }
-                    }
+                    generationConfig: generationConfig
                 })
             });
 
